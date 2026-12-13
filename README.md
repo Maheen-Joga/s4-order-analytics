@@ -34,7 +34,8 @@ pipeline still builds.
 
 ## What the models handle
 
-The raw files look like what S/4HANA's APIs return, including the untidy parts:
+The raw files look like what S/4HANA's APIs return, including the untidy parts (and a lopsided
+customer base, where a few accounts bring most of the value):
 
 | Problem in the raw data | Where it's handled |
 |---|---|
@@ -54,8 +55,8 @@ The raw files look like what S/4HANA's APIs return, including the untidy parts:
 | Order to cash | days from order creation to the last invoice, for fully billed orders |
 | Unbilled backlog | ordered value not yet invoiced, by customer and age |
 
-On the bundled dataset (1,237 raw order rows, 1,200 orders, Jan 2025 to Nov 2026), on-time delivery
-is 69.5 % and order to cash averages 15.8 days. About 6 in 10 late orders (204 of 342) had a
+On the bundled dataset (1,235 raw order rows, 1,200 orders, Jan 2025 to Nov 2026), on-time delivery
+is 70.0 % and order to cash averages 15.8 days. More than half of the late orders (192 of 338) had a
 partial delivery, which is the kind of finding the item-level model exists to surface. Full numbers are in
 [reports/o2c-report.md](reports/o2c-report.md).
 

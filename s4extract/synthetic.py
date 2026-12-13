@@ -38,6 +38,12 @@ MATERIALS = [  # material, list price in EUR
     ("FG126", Decimal("240.00")), ("FG129", Decimal("410.00")), ("FG228", Decimal("1250.00")),
     ("MZ-FG-C900", Decimal("899.00")), ("MZ-FG-M500", Decimal("349.00")), ("MZ-TG-Y120", Decimal("35.90")),
 ]
+# Real order books are lopsided: a handful of accounts bring most of the value. Weights follow a
+# power law over a fixed, mixed ranking of the customers above.
+_RANKING = ["10100003", "17100002", "10100007", "10501010", "17100005", "10100001", "10401010", "17100001",
+            "10100009", "10601010", "17100004", "10100004", "10100010", "17100006", "10100002", "10401011",
+            "10100005", "17100003", "10100006", "10100008"]
+CUSTOMER_WEIGHTS = [1 / (_RANKING.index(c) + 1) ** 1.1 for c, _, _ in CUSTOMERS]
 USD_PER_EUR = Decimal("1.08")  # pricing only; the warehouse converts with seeds/fx_rates.csv
 CENT = Decimal("0.01")
 
@@ -87,7 +93,7 @@ def generate(orders: int = 1200, seed: int = 42,
     for i in range(orders):
         rnd = random.Random(f"{seed}-{i}")
         so = str(1000000 + i)
-        cust, _, country = rnd.choice(CUSTOMERS)
+        cust, _, country = rnd.choices(CUSTOMERS, weights=CUSTOMER_WEIGHTS)[0]
         usd = country == "US"
         currency, org = ("USD", "1710") if usd else ("EUR", "1010")
         # a little Q4 seasonality: draw twice and keep the later date some of the time
