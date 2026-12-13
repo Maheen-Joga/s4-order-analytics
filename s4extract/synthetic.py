@@ -70,26 +70,36 @@ def _d(x: Decimal) -> str:
 
 def generate(orders: int = 1200, seed: int = 42,
              start: datetime = datetime(2025, 1, 1, tzinfo=timezone.utc),
-             as_of: datetime = datetime(2026, 12, 1, tzinfo=timezone.utc)) -> Dataset:
-    rnd = random.Random(seed)
+             end: datetime = datetime(2026, 12, 1, tzinfo=timezone.utc),
+             as_of: datetime | None = None) -> Dataset:
+    """Orders are created between ``start`` and ``end``; the extract shows what existed at ``as_of``.
+
+    Every order draws from its own random stream and gets document numbers derived from its
+    position, so two extracts with the same seed and different ``as_of`` agree on every document
+    they both contain. That's what lets an incremental load be tested against a full one.
+    """
+    as_of = as_of or end
     ds = Dataset(business_partners=[
         {"BusinessPartner": c, "BusinessPartnerFullName": n, "Country": k} for c, n, k in CUSTOMERS])
-    span = (as_of - start).days
-    next_delivery, next_billing = 80000000, 90000000
-    planted = set(rnd.sample(range(orders), 2))
+    span = (end - start).days
+    planted = set(random.Random(f"{seed}-planted").sample(range(orders), 2))
 
     for i in range(orders):
+        rnd = random.Random(f"{seed}-{i}")
         so = str(1000000 + i)
         cust, _, country = rnd.choice(CUSTOMERS)
         usd = country == "US"
         currency, org = ("USD", "1710") if usd else ("EUR", "1010")
         # a little Q4 seasonality: draw twice and keep the later date some of the time
         day = rnd.randrange(span)
+        later = rnd.randrange(span)
         if rnd.random() < 0.15:
-            day = max(day, rnd.randrange(span))
+            day = max(day, later)
         created = start + timedelta(days=day, hours=rnd.randrange(7, 18), minutes=rnd.randrange(60))
         requested = created + timedelta(days=rnd.randint(5, 21))
         rejected = rnd.random() < 0.04
+        stale_copy = rnd.random() < 0.03
+        offset = rnd.choices([-3, -2, -1, 0, 1, 2, 3, 6, 9], weights=[10, 15, 20, 40, 5, 3, 2, 3, 2])[0]
 
         items, total = [], Decimal(0)
         for n in range(rnd.randint(1, 4)):
@@ -101,57 +111,62 @@ def generate(orders: int = 1200, seed: int = 42,
             items.append({"SalesOrder": so, "SalesOrderItem": str((n + 1) * 10), "Material": mat,
                           "RequestedQuantity": str(qty), "RequestedQuantityUnit": "PC",
                           "NetAmount": _d(net), "TransactionCurrency": currency})
+
+        # Draw the order's whole future first, then cut it at as_of.
+        ship_day = max(created.date() + timedelta(days=1), requested.date() + timedelta(days=offset))
+        events = []  # (item index, split index, part, goods issue, bill date, cancelled)
+        for n, it in enumerate(items):
+            qty = int(it["RequestedQuantity"])
+            split = qty >= 2 and rnd.random() <= 0.08
+            for k, part in enumerate([qty // 2, qty - qty // 2] if split else [qty]):
+                d = ship_day + timedelta(days=k * rnd.randint(4, 10))
+                gi = datetime(d.year, d.month, d.day, rnd.randrange(6, 20), rnd.randrange(60), tzinfo=timezone.utc)
+                events.append((n, k, part, gi, gi + timedelta(days=rnd.randint(0, 3)), rnd.random() < 0.01))
+
+        if created > as_of:
+            continue  # not created yet at this cut-off
         ds.sales_order_items += items
 
-        delivered_all, billed_all, any_activity = True, True, False
+        shipped = [0] * len(items)
+        billed_parts = [0] * len(items)
         last_change = created
-        # one shipment per order, mostly on or before the requested date; some items ship in two parts
-        offset = rnd.choices([-3, -2, -1, 0, 1, 2, 3, 6, 9], weights=[10, 15, 20, 40, 5, 3, 2, 3, 2])[0]
-        ship_day = max(created.date() + timedelta(days=1), requested.date() + timedelta(days=offset))
-        if not rejected:
-            for it in items:
-                qty = int(it["RequestedQuantity"])
-                splits = [qty] if qty < 2 or rnd.random() > 0.08 else [qty // 2, qty - qty // 2]
-                shipped = 0
-                for k, part in enumerate(splits):
-                    day = ship_day + timedelta(days=k * rnd.randint(4, 10))
-                    gi = datetime(day.year, day.month, day.day, rnd.randrange(6, 20), rnd.randrange(60), tzinfo=timezone.utc)
-                    if gi > as_of:
-                        break
-                    ds.deliveries.append({"DeliveryDocument": str(next_delivery), "DeliveryDocumentItem": "10",
-                                          "ReferenceSDDocument": so, "ReferenceSDDocumentItem": it["SalesOrderItem"],
-                                          "ActualDeliveryQuantity": str(part), "ActualGoodsMovementDate": to_odata_date(gi)})
-                    next_delivery += 1
-                    shipped += part
-                    any_activity = True
-                    last_change = max(last_change, gi)
-                    bill_date = gi + timedelta(days=rnd.randint(0, 3))
-                    if bill_date > as_of:
-                        billed_all = False
-                        continue
-                    amount = (Decimal(it["NetAmount"]) * part / qty).quantize(CENT, rounding=ROUND_HALF_UP)
-                    cancelled = rnd.random() < 0.01
-                    ds.billing_items.append({"BillingDocument": str(next_billing), "BillingDocumentItem": "10",
-                                             "SalesDocument": so, "SalesDocumentItem": it["SalesOrderItem"],
-                                             "BillingDocumentDate": to_odata_date(bill_date), "NetAmount": _d(amount),
-                                             "TransactionCurrency": currency,
-                                             "BillingDocumentIsCancelled": "true" if cancelled else "false"})
-                    next_billing += 1
-                    last_change = max(last_change, bill_date)
-                    if cancelled:  # cancelled invoice, re-issued two days later
-                        ds.billing_items.append({**ds.billing_items[-1], "BillingDocument": str(next_billing),
-                                                 "BillingDocumentDate": to_odata_date(bill_date + timedelta(days=2)),
-                                                 "BillingDocumentIsCancelled": "false"})
-                        next_billing += 1
-                if shipped < qty:
-                    delivered_all = billed_all = False
+        for n, k, part, gi, bill_date, cancelled in ([] if rejected else events):
+            if gi > as_of:
+                continue
+            it = items[n]
+            ds.deliveries.append({"DeliveryDocument": str(80000000 + i * 10 + n * 2 + k), "DeliveryDocumentItem": "10",
+                                  "ReferenceSDDocument": so, "ReferenceSDDocumentItem": it["SalesOrderItem"],
+                                  "ActualDeliveryQuantity": str(part), "ActualGoodsMovementDate": to_odata_date(gi)})
+            shipped[n] += part
+            last_change = max(last_change, gi)
+            if bill_date > as_of:
+                continue
+            amount = (Decimal(it["NetAmount"]) * part / int(it["RequestedQuantity"])).quantize(CENT, rounding=ROUND_HALF_UP)
+            doc = 90000000 + i * 20 + n * 4 + k * 2
+            ds.billing_items.append({"BillingDocument": str(doc), "BillingDocumentItem": "10",
+                                     "SalesDocument": so, "SalesDocumentItem": it["SalesOrderItem"],
+                                     "BillingDocumentDate": to_odata_date(bill_date), "NetAmount": _d(amount),
+                                     "TransactionCurrency": currency,
+                                     "BillingDocumentIsCancelled": "true" if cancelled else "false"})
+            last_change = max(last_change, bill_date)
+            billed_parts[n] += part
+            if cancelled:  # cancelled invoice, re-issued two days later
+                reissue = bill_date + timedelta(days=2)
+                if reissue <= as_of:
+                    ds.billing_items.append({**ds.billing_items[-1], "BillingDocument": str(doc + 1),
+                                             "BillingDocumentDate": to_odata_date(reissue),
+                                             "BillingDocumentIsCancelled": "false"})
+                    last_change = max(last_change, reissue)
+                else:
+                    billed_parts[n] -= part
 
+        qtys = [int(it["RequestedQuantity"]) for it in items]
         if rejected:
             status, rejection = "C", "C"
-        elif delivered_all and billed_all:
+        elif shipped == qtys and billed_parts == qtys:
             status, rejection = "C", ""
         else:
-            status, rejection = ("B" if any_activity else "A"), ""
+            status, rejection = ("B" if any(shipped) else "A"), ""
 
         header_total = total + (Decimal("50.00") if i in planted else 0)
         header = {"SalesOrder": so, "SalesOrderType": "OR", "SalesOrganization": org, "SoldToParty": cust,
@@ -160,12 +175,12 @@ def generate(orders: int = 1200, seed: int = 42,
                   "RequestedDeliveryDate": to_odata_date(requested.replace(hour=0, minute=0)),
                   "TotalNetAmount": _d(header_total), "TransactionCurrency": currency,
                   "OverallSDProcessStatus": status, "OverallSDDocumentRejectionSts": rejection}
-        if status != "A" and rnd.random() < 0.03:  # an older copy from an earlier delta load
+        if status != "A" and stale_copy:  # an older copy from an earlier delta load
             ds.sales_orders.append({**header, "OverallSDProcessStatus": "A",
                                     "LastChangeDateTime": to_odata_date(created + timedelta(minutes=1))})
         ds.sales_orders.append(header)
 
-    rnd.shuffle(ds.sales_orders)  # extracts are not ordered
+    random.Random(f"{seed}-order").shuffle(ds.sales_orders)  # extracts are not ordered
     return ds
 
 

@@ -54,8 +54,8 @@ The raw files look like what S/4HANA's APIs return, including the untidy parts:
 | Order to cash | days from order creation to the last invoice, for fully billed orders |
 | Unbilled backlog | ordered value not yet invoiced, by customer and age |
 
-On the bundled dataset (1,241 raw order rows, 1,200 orders, Jan 2025 to Nov 2026), on-time delivery
-is 70.2 % and order to cash averages 15.7 days. About 6 in 10 late orders (208 of 339) had a
+On the bundled dataset (1,237 raw order rows, 1,200 orders, Jan 2025 to Nov 2026), on-time delivery
+is 69.5 % and order to cash averages 15.8 days. About 6 in 10 late orders (204 of 342) had a
 partial delivery, which is the kind of finding the item-level model exists to surface. Full numbers are in
 [reports/o2c-report.md](reports/o2c-report.md).
 
@@ -66,9 +66,10 @@ partial delivery, which is the kind of finding the item-level model exists to su
 - Singular tests: no invoice dated before its order, no delivery above the ordered quantity, no billing above the order value, no deliveries for rejected orders
 - A warning-level test for header totals that differ from their items. The generator plants two, so the check is visibly working: `dbt build` ends with `PASS=47 WARN=1`
 
-17 Python tests cover the OData reader (server paging through `__next`, `$skip` fallback, retries
+18 Python tests cover the OData reader (server paging through `__next`, `$skip` fallback, retries
 that honour `Retry-After`, no retries on 401), the generator's referential integrity, and an
-end-to-end run of `dbt build` on a fresh dataset.
+end-to-end run of `dbt build` on a fresh dataset. They also check that two extracts with
+the same seed and different cut-offs agree on every document they share.
 
 ## Run it
 
@@ -77,10 +78,10 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 export DBT_PROFILES_DIR=.
 
-python -m s4extract synthetic          # writes data/raw/*.csv
+python -m s4extract synthetic          # writes data/raw/*.csv (--as-of 2026-06-01 for an earlier cut-off)
 dbt build                              # 11 models, 36 data tests
 python -m s4extract report             # KPI report as Markdown
-pytest -q                              # 17 tests
+pytest -q                              # 18 tests
 ```
 
 ### With the SAP API sandbox

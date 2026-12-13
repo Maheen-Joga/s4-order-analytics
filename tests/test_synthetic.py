@@ -63,3 +63,18 @@ def test_write_creates_every_file_with_its_columns(tmp_path, ds):
         header = (tmp_path / f"{name}.csv").read_text(encoding="utf-8").splitlines()[0]
         assert header.split(",") == cols
         assert counts[name] == len(getattr(ds, name))
+
+
+def test_extracts_at_different_cutoffs_line_up():
+    early = generate(orders=300, seed=5, as_of=datetime(2026, 6, 1, tzinfo=timezone.utc))
+    late = generate(orders=300, seed=5)
+    key = lambda rows, *cols: {tuple(r[c] for c in cols): r for r in rows}  # noqa: E731
+    for name, cols in [("deliveries", ("DeliveryDocument",)), ("billing_items", ("BillingDocument",)),
+                       ("sales_order_items", ("SalesOrder", "SalesOrderItem"))]:
+        a, b = key(getattr(early, name), *cols), key(getattr(late, name), *cols)
+        assert a.keys() <= b.keys(), name
+        changed = [k for k in a if a[k] != b[k]]
+        assert not changed, (name, changed[:3])
+    assert len(late.sales_order_items) > len(early.sales_order_items)
+    assert all(parse_odata_date(o["CreationDate"]) <= datetime(2026, 6, 1, tzinfo=timezone.utc)
+               for o in early.sales_orders)
