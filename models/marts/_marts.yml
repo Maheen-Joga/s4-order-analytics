@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: fct_order_items
+    description: Order item grain with delivery and billing status, converted to EUR.
+    columns:
+      - name: order_item_key
+        data_tests: [unique, not_null]
+      - name: net_amount_eur
+        description: Converted with the rate of the order's creation month. Null would mean a missing rate.
+        data_tests: [not_null]
+
+  - name: fct_sales_orders
+    description: Order grain. An order is on time only if every item was fully delivered by the requested date.
+    columns:
+      - name: sales_order
+        data_tests: [unique, not_null]
+      - name: order_to_cash_days
+        description: Days from order creation to the last invoice, once the order is fully billed.
+
+  - name: dim_customers
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+
+  - name: o2c_monthly_kpis
+    description: Monthly order-to-cash KPIs by order creation month.
+    columns:
+      - name: order_month
+        data_tests: [unique, not_null]
+
+  - name: o2c_open_backlog
+    description: Ordered but not yet billed value by customer and age bucket.
