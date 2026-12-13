@@ -1,0 +1,7 @@
+s4_order_analytics:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', 'target/o2c.duckdb') }}"
+      threads: 4

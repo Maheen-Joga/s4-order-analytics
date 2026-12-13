@@ -1,0 +1,18 @@
+version: 2
+seeds:
+  - name: fx_rates
+    description: >
+      Monthly conversion rates into EUR, one row per currency and month. The values are
+      illustrative, not ECB reference rates. Swap in real rates (for example TCURR from S/4HANA)
+      before using the numbers for anything.
+    columns:
+      - name: currency
+        data_tests: [not_null]
+      - name: month
+        data_tests: [not_null]
+      - name: eur_per_unit
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments:
+            columns: [currency, month]

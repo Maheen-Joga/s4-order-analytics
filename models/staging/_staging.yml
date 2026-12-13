@@ -1,0 +1,56 @@
+version: 2
+
+models:
+  - name: stg_s4__business_partners
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+
+  - name: stg_s4__sales_orders
+    description: One row per sales order, latest version wins when a delta load delivered it twice.
+    columns:
+      - name: sales_order
+        data_tests: [unique, not_null]
+      - name: customer_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: { to: ref('stg_s4__business_partners'), field: customer_id }
+      - name: currency
+        data_tests:
+          - accepted_values:
+              arguments: { values: ['EUR', 'USD'] }
+      - name: process_status
+        description: "A = not processed, B = partially processed, C = completed"
+        data_tests:
+          - accepted_values:
+              arguments: { values: ['A', 'B', 'C'] }
+      - name: created_on
+        data_tests: [not_null]
+
+  - name: stg_s4__sales_order_items
+    columns:
+      - name: order_item_key
+        data_tests: [unique, not_null]
+      - name: sales_order
+        data_tests:
+          - relationships:
+              arguments: { to: ref('stg_s4__sales_orders'), field: sales_order }
+
+  - name: stg_s4__deliveries
+    columns:
+      - name: delivery
+        data_tests: [unique, not_null]
+      - name: order_item_key
+        data_tests:
+          - relationships:
+              arguments: { to: ref('stg_s4__sales_order_items'), field: order_item_key }
+
+  - name: stg_s4__billing_items
+    columns:
+      - name: billing_document
+        data_tests: [unique, not_null]
+      - name: order_item_key
+        data_tests:
+          - relationships:
+              arguments: { to: ref('stg_s4__sales_order_items'), field: order_item_key }

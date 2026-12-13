@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: s4_raw
+    description: >
+      Raw extracts in S/4HANA OData V2 shape, one CSV per entity set, everything as text.
+      Produced by `python -m s4extract synthetic` or `python -m s4extract sandbox`.
+    meta:
+      external_location: "read_csv('{{ var('raw_path') }}/{name}.csv', header = true, all_varchar = true)"
+    tables:
+      - name: business_partners
+        description: API_BUSINESS_PARTNER A_BusinessPartner, country taken from the standard address
+      - name: sales_orders
+        description: API_SALES_ORDER_SRV A_SalesOrder. Delta loads can deliver the same order more than once.
+      - name: sales_order_items
+        description: API_SALES_ORDER_SRV A_SalesOrderItem
+      - name: deliveries
+        description: API_OUTBOUND_DELIVERY_SRV header and item, flattened to one row per delivery item
+      - name: billing_items
+        description: API_BILLING_DOCUMENT_SRV header and item, flattened to one row per billing item
