@@ -8,3 +8,4 @@ logs/
 data/
 *.duckdb
 .env
+.user.yml
